@@ -69,7 +69,7 @@
             dayNames.map(function (n, idx) {
               var on = d.days.indexOf(idx) > -1;
               return '<dt>' + n + '</dt><dd>' + (on ? hr(d.start) + ' – ' + hr(d.end) : '<span class="muted" style="font-weight:400">Closed</span>') + '</dd>';
-            }).join('') + '</dl></section>' +
+            }).join('') + '<dt>Visit length</dt><dd>' + U.slotLen(d) + ' minutes</dd></dl></section>' +
           '<section class="card"><h2>Next availability</h2>' +
             (next.length ? next.map(function (n) {
               return '<div class="summary-row"><span>' + U.fmtDate(n.date, { weekday: 'short', day: 'numeric', month: 'short' }) + '</span><span>' + n.count + ' slots · from ' + U.fmtTime(n.first) + '</span></div>';

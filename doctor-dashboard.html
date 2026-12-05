@@ -45,6 +45,11 @@
               <div class="field"><label for="startH">From</label><select id="startH"></select></div>
               <div class="field"><label for="endH">To</label><select id="endH"></select></div>
             </div>
+            <div class="field">
+              <label for="slotLen">Appointment length</label>
+              <select id="slotLen"></select>
+              <div class="hint">Patients see a time every this many minutes between your start and end hours.</div>
+            </div>
             <div class="field"><label for="fee">Consultation fee (EGP)</label><input id="fee" type="number" min="0" step="10"><div class="error"></div></div>
             <button class="btn btn-primary" type="submit">Save schedule</button>
           </form>
@@ -136,7 +141,8 @@
       }).join('');
       var hrs = ''; for (var h = 6; h <= 22; h++) hrs += '<option value="' + h + '">' + U.fmtTime((h < 10 ? '0' : '') + h + ':00') + '</option>';
       $('startH').innerHTML = hrs; $('endH').innerHTML = hrs;
-      $('startH').value = doc.start; $('endH').value = doc.end; $('fee').value = doc.fee;
+      $('slotLen').innerHTML = MC.SLOT_OPTIONS.map(function (m) { return '<option value="' + m + '">' + m + ' minutes</option>'; }).join('');
+      $('startH').value = doc.start; $('endH').value = doc.end; $('fee').value = doc.fee; $('slotLen').value = U.slotLen(doc);
 
       $('schedForm').addEventListener('submit', function (e) {
         e.preventDefault();
@@ -147,7 +153,7 @@
         if (en <= s) { App.toast('End time must be after start time.', 'error'); return; }
         if (!(fee >= 0) || $('fee').value === '') { feeF.classList.add('invalid'); feeF.querySelector('.error').textContent = 'Enter a valid fee.'; return; }
         feeF.classList.remove('invalid'); feeF.querySelector('.error').textContent = '';
-        var r = MC.Doctors.update(doc.id, { days: days, start: s, end: en, fee: fee });
+        var r = MC.Doctors.update(doc.id, { days: days, start: s, end: en, fee: fee, slotMinutes: Number($('slotLen').value) });
         if (!r.ok) { App.toast(r.error, 'error'); return; }
         App.toast('Schedule saved.', 'ok');
       });

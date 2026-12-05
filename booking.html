@@ -30,6 +30,10 @@
             <label for="date">Date</label>
             <input class="date-input" id="date" type="date" required>
             <div class="error"></div>
+            <div id="quickWrap" class="hidden" style="margin-top:10px">
+              <div class="muted small" style="margin-bottom:6px">Next available days</div>
+              <div class="btn-row" id="quickDays"></div>
+            </div>
           </div>
 
           <div class="field" id="slotField">
@@ -105,8 +109,26 @@
 
       dateEl.min = U.todayISO();
       dateEl.max = U.addDays(90);
-      dateEl.value = existing ? existing.date : '';
-      if (!existing) dateEl.value = U.todayISO();
+
+      /* Days (within the 90-day booking window) on which the doctor still has at least one free slot. */
+      function availableDays(d, limit) {
+        var out = [];
+        for (var i = 0; i <= 90 && out.length < limit; i++) {
+          var iso = U.addDays(i), r = MC.slotsFor(d, iso, existing ? existing.id : null);
+          if (!r.working) continue;
+          var free = r.slots.filter(function (s) { return s.available; }).length;
+          if (free) out.push({ date: iso, count: free });
+        }
+        return out;
+      }
+      /* Open on the first day the doctor can actually be booked, not on a day with no times. */
+      function jumpToFirstAvailable() {
+        var d = MC.Doctors.byId(docSel.value);
+        var days = d ? availableDays(d, 1) : [];
+        dateEl.value = days.length ? days[0].date : U.todayISO();
+      }
+      if (existing && existing.date >= U.todayISO()) dateEl.value = existing.date;
+      else jumpToFirstAvailable();
 
       $('phone').value = user.phone || '';
 
@@ -129,16 +151,29 @@
         var d = MC.Doctors.byId(docSel.value);
         var box = $('slots'), note = $('slotNote');
         selectedTime = null; $('slotErr').textContent = '';
-        if (!d) { box.innerHTML = ''; note.textContent = 'Select a doctor to see available times.'; renderSummary(); return; }
-        if (!dateEl.value) { box.innerHTML = ''; note.textContent = 'Select a date.'; renderSummary(); return; }
-        var r = MC.slotsFor(d, dateEl.value);
+        var quick = $('quickDays'), wrap = $('quickWrap');
+        function warn(msg) { note.className = 'alert warn'; note.style.marginBottom = '0'; note.textContent = msg; }
+        function plain(msg) { note.className = 'muted small'; note.style.marginBottom = '8px'; note.textContent = msg; }
+        // shortcut buttons for the next days that really have free times
+        var days = d ? availableDays(d, 6) : [];
+        wrap.classList.toggle('hidden', !days.length);
+        quick.innerHTML = days.map(function (x) {
+          return '<button type="button" class="btn btn-outline btn-sm" data-day="' + x.date + '"' + (x.date === dateEl.value ? ' aria-pressed="true" style="border-color:var(--primary);background:var(--primary-soft)"' : '') + '>' +
+            U.fmtDate(x.date, { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + x.count + ' times</button>';
+        }).join('');
+        if (!d) { box.innerHTML = ''; plain('Select a doctor to see available times.'); renderSummary(); return; }
+        if (!dateEl.value) { box.innerHTML = ''; plain('Select a date.'); renderSummary(); return; }
+        var r = MC.slotsFor(d, dateEl.value, existing ? existing.id : null);
         if (!r.working) {
-          box.innerHTML = ''; note.textContent = d.name + ' does not work on this day. Please choose another date.'; renderSummary(); return;
+          box.innerHTML = ''; warn(d.name + ' does not work on this day. Pick one of the available days above, or choose another date.'); renderSummary(); return;
         }
         var free = r.slots.filter(function (s) { return s.available; }).length;
-        note.textContent = free ? free + ' time slots available' : 'No free slots on this day. Please choose another date.';
+        if (free) plain('Choose a time · ' + free + ' of ' + r.slots.length + ' available · ' + r.slotMinutes + '-minute appointments. Crossed-out times are booked or have passed.');
+        else warn('No free times left on this day. Pick one of the available days above, or choose another date.');
+        var why = { booked: 'already booked', past: 'time has passed', current: 'your current appointment' };
         box.innerHTML = r.slots.map(function (s) {
-          return '<button type="button" class="slot" role="radio" aria-checked="false" data-time="' + s.time + '"' + (s.available ? '' : ' disabled') + '>' + U.fmtTime(s.time) + '</button>';
+          var label = U.fmtTime(s.time) + ' to ' + U.fmtTime(s.end) + (s.reason ? ' (' + why[s.reason] + ')' : '');
+          return '<button type="button" class="slot" role="radio" aria-checked="false" data-time="' + s.time + '" title="' + label + '" aria-label="' + label + '"' + (s.available ? '' : ' disabled') + '>' + U.fmtTime(s.time) + '</button>';
         }).join('');
         renderSummary();
       }
@@ -158,13 +193,17 @@
         $('summary').innerHTML =
           '<div class="doctor-top" style="margin-bottom:12px"><span class="avatar md">' + esc(MC.Doctors.initials(d.name)) + '</span><div><h3>' + esc(d.name) + '</h3><span class="muted small">' + esc(d.specialty) + '</span></div></div>' +
           row('Date', dateEl.value ? U.fmtDate(dateEl.value) : '—') +
-          row('Time', selectedTime ? U.fmtTime(selectedTime) : '—') +
+          row('Time', selectedTime ? U.fmtTime(selectedTime) + ' – ' + U.fmtTime(U.fromMin(U.toMin(selectedTime) + U.slotLen(d))) : '—') +
           row('Location', esc(d.location)) +
           row('Fee', d.fee + ' EGP');
       }
 
-      docSel.addEventListener('change', function () { setErr(docSel, ''); renderSlots(); });
-      dateEl.addEventListener('change', function () { setErr(dateEl, ''); renderSlots(); });
+      docSel.addEventListener('change', function () { setErr(docSel, ''); jumpToFirstAvailable(); renderSlots(); });
+      ['change', 'input'].forEach(function (ev) { dateEl.addEventListener(ev, function () { setErr(dateEl, ''); renderSlots(); }); });
+      $('quickDays').addEventListener('click', function (e) {
+        var b = e.target.closest('[data-day]'); if (!b) return;
+        dateEl.value = b.dataset.day; setErr(dateEl, ''); renderSlots();
+      });
 
       $('bookForm').addEventListener('submit', function (e) {
         e.preventDefault();
