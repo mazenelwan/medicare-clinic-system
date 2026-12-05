@@ -51,6 +51,18 @@
   }
   function nowTime() { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
 
+  /* ---------- time maths ----------
+   * Stored times are always 24-hour "HH:MM" strings (e.g. "14:30"). All comparisons and arithmetic
+   * use whole minutes since midnight, so there is no string-compare or AM/PM ambiguity.
+   * 12-hour labels ("2:30 PM") exist only for display (fmtTime). */
+  const SLOT_OPTIONS = [15, 20, 30, 45, 60];   // allowed appointment lengths, in minutes
+  const DEFAULT_SLOT = 30;
+  function toMin(t) { const m = /^(\d{2}):(\d{2})$/.exec(String(t)); if (!m) return NaN; const h = +m[1], mi = +m[2]; return (h > 23 || mi > 59) ? NaN : h * 60 + mi; }
+  function fromMin(n) { return pad(Math.floor(n / 60)) + ':' + pad(n % 60); }
+  function nowMin() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+  function slotLen(doc) { const s = Number(doc && doc.slotMinutes); return SLOT_OPTIONS.indexOf(s) > -1 ? s : DEFAULT_SLOT; }
+  function overlaps(aStart, aLen, bStart, bLen) { return aStart < bStart + bLen && bStart < aStart + aLen; }
+
   /* ---------- validation helpers ---------- */
   function cleanText(s, max) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, max); }
   function normEmail(s) { return cleanText(s, 120).toLowerCase(); }
@@ -251,7 +263,7 @@
     return { name: drName(data.name), specialty: cleanText(data.specialty, 60), location: cleanText(data.location, 120), experience: Number(data.experience), fee: Number(data.fee), bio: cleanText(data.bio, 400), license: cleanText(data.license, 25) };
   }
   function buildDoctor(n, status) {
-    return { id: uid('d'), userId: null, name: n.name, specialty: n.specialty, experience: n.experience, rating: 0, reviews: 0, fee: n.fee, location: n.location, languages: ['English', 'Arabic'], days: [0, 1, 2, 3, 4], start: 9, end: 16, education: '', bio: n.bio, license: n.license, reviewList: [], status: status };
+    return { id: uid('d'), userId: null, name: n.name, specialty: n.specialty, experience: n.experience, rating: 0, reviews: 0, fee: n.fee, location: n.location, languages: ['English', 'Arabic'], days: [0, 1, 2, 3, 4], start: 9, end: 16, slotMinutes: DEFAULT_SLOT, education: '', bio: n.bio, license: n.license, reviewList: [], status: status };
   }
 
   const Doctors = {
@@ -269,8 +281,8 @@
       const a = actor(); if (!a) return fail('Please log in.');
       const list = rawDoctors(); const i = list.findIndex(d => d.id === id); if (i < 0) return fail('Doctor not found.');
       let allowed;
-      if (a.role === 'admin') allowed = ['name', 'specialty', 'location', 'experience', 'fee', 'bio', 'education', 'languages', 'days', 'start', 'end', 'license'];
-      else if (a.role === 'doctor' && a.doctorId === id) allowed = ['days', 'start', 'end', 'fee'];
+      if (a.role === 'admin') allowed = ['name', 'specialty', 'location', 'experience', 'fee', 'bio', 'education', 'languages', 'days', 'start', 'end', 'slotMinutes', 'license'];
+      else if (a.role === 'doctor' && a.doctorId === id) allowed = ['days', 'start', 'end', 'slotMinutes', 'fee'];
       else return fail(FORBIDDEN);
       patch = patch || {};
       const keys = Object.keys(patch);
@@ -292,6 +304,10 @@
       if ('start' in patch || 'end' in patch) {
         next.start = Number(next.start); next.end = Number(next.end);
         if (!(Number.isInteger(next.start) && Number.isInteger(next.end) && next.start >= 0 && next.end <= 24 && next.start < next.end)) return fail('End time must be after start time.');
+      }
+      if ('slotMinutes' in patch) {
+        next.slotMinutes = Number(patch.slotMinutes);
+        if (SLOT_OPTIONS.indexOf(next.slotMinutes) < 0) return fail('Choose an appointment length of ' + SLOT_OPTIONS.join(', ') + ' minutes.');
       }
       const prob = doctorProblem({ name: next.name, specialty: next.specialty, location: next.location, experience: Number(next.experience), fee: Number(next.fee) });
       if (prob) return fail(prob);
@@ -368,18 +384,23 @@
   const TRANSITIONS = { pending: ['confirmed', 'cancelled'], confirmed: ['completed', 'cancelled'], completed: [], cancelled: [] };
   const STATUSES = ['pending', 'confirmed', 'completed', 'cancelled'];
 
-  function takenRaw(doctorId, date, time, ignoreId) {
-    return rawAppts().some(a => a.id !== ignoreId && a.doctorId === doctorId && a.date === date && a.time === time && a.status !== 'cancelled');
+  /* A booking occupies [start, start + length). Two bookings clash when those ranges overlap, so a changed
+   * appointment length can never produce a half-overlapping double booking. Older bookings without a
+   * stored length count as DEFAULT_SLOT minutes. Cancelled bookings never block a slot. */
+  function takenRaw(doctorId, date, time, ignoreId, len) {
+    const s = toMin(time), L = len || DEFAULT_SLOT;
+    return rawAppts().some(a => a.id !== ignoreId && a.doctorId === doctorId && a.date === date && a.status !== 'cancelled' && overlaps(s, L, toMin(a.time), a.duration || DEFAULT_SLOT));
   }
   function slotProblem(doc, date, time, ignoreId) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time) || isNaN(parseISO(date).getTime())) return 'Invalid date or time.';
+    const t = toMin(time), len = slotLen(doc);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(t) || isNaN(parseISO(date).getTime())) return 'Invalid date or time.';
     if (date < todayISO()) return 'The date cannot be in the past.';
     if (date > addDays(MAX_AHEAD_DAYS)) return 'Appointments can be booked up to ' + MAX_AHEAD_DAYS + ' days ahead.';
     if (doc.days.indexOf(parseISO(date).getDay()) < 0) return doc.name + ' does not work on this day.';
-    const h = Number(time.slice(0, 2)), m = time.slice(3);
-    if (!(m === '00' || m === '30') || h < doc.start || h >= doc.end) return 'That time is outside working hours.';
-    if (date === todayISO() && time <= nowTime()) return 'That time has already passed.';
-    if (takenRaw(doc.id, date, time, ignoreId)) return 'That time slot has just been taken. Please choose another one.';
+    if (t < doc.start * 60 || t + len > doc.end * 60) return 'That time is outside working hours.';
+    if ((t - doc.start * 60) % len !== 0) return 'Appointments with ' + doc.name + ' start every ' + len + ' minutes. Please choose one of the listed times.';
+    if (date === todayISO() && t <= nowMin()) return 'That time has already passed.';
+    if (takenRaw(doc.id, date, time, ignoreId, len)) return 'That time slot has just been taken. Please choose another one.';
     return '';
   }
 
@@ -394,7 +415,7 @@
     byId(id) { return this.all().find(a => a.id === id); },
     forPatient(pid) { return this.all().filter(a => a.patientId === pid); },
     forDoctor(did) { return this.all().filter(a => a.doctorId === did); },
-    isTaken(doctorId, date, time, ignoreId) { return takenRaw(doctorId, date, time, ignoreId); },
+    isTaken(doctorId, date, time, ignoreId) { return takenRaw(doctorId, date, time, ignoreId, slotLen(rawDoctors().find(d => d.id === doctorId))); },
     create(data) {
       const a = actor(); if (!a) return fail('Please log in.');
       if (a.role !== 'patient') return fail('Only patients can book appointments.');
@@ -404,7 +425,7 @@
       const date = String(data.date), time = String(data.time);
       const prob = slotProblem(doc, date, time, null); if (prob) return fail(prob);
       const reason = cleanText(data.reason, 400); if (reason.length < 5) return fail('Please describe the reason for your visit.');
-      const appt = { id: uid('a'), patientId: a.id, doctorId: doc.id, date: date, time: time, reason: reason, phone: cleanText(data.phone, 30), status: 'pending', createdAt: Date.now() };
+      const appt = { id: uid('a'), patientId: a.id, doctorId: doc.id, date: date, time: time, duration: slotLen(doc), reason: reason, phone: cleanText(data.phone, 30), status: 'pending', createdAt: Date.now() };
       const l = rawAppts(); l.push(appt); setAppts(l); return ok({ appt: appt });
     },
     setStatus(id, status) {
@@ -430,7 +451,8 @@
       if (l[i].status !== 'pending' && l[i].status !== 'confirmed') return fail('Only upcoming appointments can be rescheduled.');
       const doc = rawDoctors().find(d => d.id === l[i].doctorId && d.status === 'active'); if (!doc) return fail('This doctor is not available for booking.');
       const prob = slotProblem(doc, String(date), String(time), id); if (prob) return fail(prob);
-      l[i].date = date; l[i].time = time; l[i].status = 'pending'; setAppts(l); return ok();
+      if (l[i].date === date && l[i].time === time) return fail('That is already your appointment time. Choose a different time.');
+      l[i].date = date; l[i].time = time; l[i].duration = slotLen(doc); l[i].status = 'pending'; setAppts(l); return ok();
     },
     remove(id) {
       if (!isAdmin()) return fail(FORBIDDEN);
@@ -440,18 +462,22 @@
   };
 
   /* ---------- availability ---------- */
-  function slotsFor(doctor, date) {
-    const dow = parseISO(date).getDay();
-    if (!doctor.days.includes(dow)) return { working: false, slots: [] };
+  /* Builds the day's slots from the doctor's shift: start, start+len, start+2*len ... while the slot still
+   * ends by the shift end. Each slot: { time:"HH:MM", end:"HH:MM", available, reason }.
+   * reason is '' | 'booked' | 'past' | 'current' ('current' = the appointment being rescheduled). */
+  function slotsFor(doctor, date, ignoreId) {
+    const len = slotLen(doctor);
+    if (!doctor.days.includes(parseISO(date).getDay())) return { working: false, slotMinutes: len, slots: [] };
+    const now = date === todayISO() ? nowMin() : -1;
+    const mine = ignoreId ? rawAppts().find(a => a.id === ignoreId && a.doctorId === doctor.id) : null;
     const out = [];
-    for (let h = doctor.start; h < doctor.end; h++) {
-      ['00', '30'].forEach(m => {
-        const time = pad(h) + ':' + m;
-        const past = date === todayISO() && time <= nowTime();
-        out.push({ time: time, available: !past && !takenRaw(doctor.id, date, time) });
-      });
+    for (let t = doctor.start * 60; t + len <= doctor.end * 60; t += len) {
+      const time = fromMin(t);
+      const isCurrent = !!mine && mine.date === date && toMin(mine.time) === t;
+      const reason = t <= now ? 'past' : isCurrent ? 'current' : takenRaw(doctor.id, date, time, ignoreId, len) ? 'booked' : '';
+      out.push({ time: time, end: fromMin(t + len), available: reason === '', reason: reason });
     }
-    return { working: true, slots: out };
+    return { working: true, slotMinutes: len, slots: out };
   }
 
   /* ---------- auth ---------- */
@@ -525,5 +551,5 @@
 
   seed();
   migrate();
-  global.MC = { Users: Users, Doctors: Doctors, Appts: Appts, Admin: Admin, Auth: Auth, Access: Access, slotsFor: slotsFor, resetAll: resetAll, util: { todayISO: todayISO, addDays: addDays, toISO: toISO, parseISO: parseISO, fmtDate: fmtDate, fmtTime: fmtTime, uid: uid, nowTime: nowTime } };
+  global.MC = { Users: Users, Doctors: Doctors, Appts: Appts, Admin: Admin, Auth: Auth, Access: Access, slotsFor: slotsFor, SLOT_OPTIONS: SLOT_OPTIONS, resetAll: resetAll, util: { toMin: toMin, fromMin: fromMin, slotLen: slotLen, todayISO: todayISO, addDays: addDays, toISO: toISO, parseISO: parseISO, fmtDate: fmtDate, fmtTime: fmtTime, uid: uid, nowTime: nowTime } };
 })(window);
