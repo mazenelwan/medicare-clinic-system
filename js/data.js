@@ -281,8 +281,8 @@
       const a = actor(); if (!a) return fail('Please log in.');
       const list = rawDoctors(); const i = list.findIndex(d => d.id === id); if (i < 0) return fail('Doctor not found.');
       let allowed;
-      if (a.role === 'admin') allowed = ['name', 'specialty', 'location', 'experience', 'fee', 'bio', 'education', 'languages', 'days', 'start', 'end', 'slotMinutes', 'license'];
-      else if (a.role === 'doctor' && a.doctorId === id) allowed = ['days', 'start', 'end', 'slotMinutes', 'fee'];
+      /* admins cannot edit a doctor's profile data; doctors manage their own schedule */
+      if (a.role === 'doctor' && a.doctorId === id) allowed = ['days', 'start', 'end', 'slotMinutes', 'fee'];
       else return fail(FORBIDDEN);
       patch = patch || {};
       const keys = Object.keys(patch);
