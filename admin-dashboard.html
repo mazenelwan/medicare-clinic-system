@@ -120,7 +120,7 @@
           var toggle = (d.status === 'active' || d.status === 'disabled')
             ? '<button class="btn btn-outline btn-sm" data-toggle="' + esc(d.id) + '" type="button">' + (d.status === 'disabled' ? 'Enable' : 'Disable') + '</button>' : '';
           return '<tr><td><strong>' + esc(d.name) + '</strong><div class="muted small">' + esc(d.location) + '</div></td><td>' + esc(d.specialty) + '</td><td>' + d.experience + ' yrs</td><td>' + d.fee + ' EGP</td><td>' + n + '</td><td>' + badge(d.status) + '</td>' +
-            '<td class="actions"><button class="btn btn-outline btn-sm" data-edit="' + esc(d.id) + '" type="button">Edit</button>' + toggle +
+            '<td class="actions">' + toggle +
             '<button class="btn btn-ghost-danger btn-sm" data-del="' + esc(d.id) + '" type="button">Delete</button></td></tr>';
         }).join('');
         return '<div class="card-head"><h2>Doctors</h2><button class="btn btn-primary btn-sm" id="addDoctor" type="button">＋ Add doctor</button></div>' +
@@ -247,7 +247,6 @@
         if (ds.review) return goTab('applications');
         if (ds.approve) return App.confirmBox('Approve this doctor?', 'The doctor will be able to log in and will appear in the doctors list for patients.', 'Approve', function () { if (done(MC.Admin.approveDoctor(ds.approve), 'Doctor approved.')) renderAll(); }, false);
         if (ds.reject) return rejectModal(ds.reject);
-        if (ds.edit) return openDoctorModal(MC.Doctors.byId(ds.edit));
         if (ds.toggle) { var d = MC.Doctors.byId(ds.toggle); if (done(MC.Doctors.setStatus(d.id, d.status === 'disabled' ? 'active' : 'disabled'), 'Doctor ' + (d.status === 'disabled' ? 'enabled' : 'disabled') + '.')) renderAll(); return; }
         if (ds.del) return App.confirmBox('Delete doctor?', 'The doctor, their login and all of their appointments will be removed. This cannot be undone.', 'Delete', function () { if (done(MC.Doctors.removeCascade(ds.del), 'Doctor deleted.')) renderAll(); });
         if (ds.delappt) return App.confirmBox('Delete appointment?', 'This permanently removes the appointment.', 'Delete', function () { if (done(MC.Appts.remove(ds.delappt), 'Appointment deleted.')) renderAll(); });
